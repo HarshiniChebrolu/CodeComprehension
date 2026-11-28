@@ -1,0 +1,236 @@
+============================================================
+ CodeComprehension - INSTALLATION STEPS
+ AI Code Reviewer and Coding Mentor (DevSecOps)
+============================================================
+
+Repository: https://github.com/HarshiniChebrolu/CodeComprehension
+
+There are three ways to run the project:
+  OPTION 1 - Run locally with Python   (simplest, sandbox works)
+  OPTION 2 - Run with Docker           (container)
+  OPTION 3 - Jenkins + Kubernetes      (full DevSecOps pipeline)
+
+
+------------------------------------------------------------
+ 0. SOFTWARE REQUIRED
+------------------------------------------------------------
+Option 1 : Git, Python 3.12 or 3.13, Docker Desktop (only for the sandbox)
+Option 2 : Git, Docker Desktop
+Option 3 : Git, Docker Desktop (with Kubernetes enabled), Java, Jenkins,
+           Trivy, kubectl
+
+Check the installed versions:
+  git --version
+  python --version
+  docker --version
+  kubectl version --client
+  trivy --version
+
+
+------------------------------------------------------------
+ 1. GET THE CODE (all options)
+------------------------------------------------------------
+  git clone https://github.com/HarshiniChebrolu/CodeComprehension.git
+  cd CodeComprehension
+
+
+============================================================
+ OPTION 1 - RUN LOCALLY WITH PYTHON
+============================================================
+
+Step 1. (Optional, for the code-running sandbox) Start Docker Desktop and
+        pull the sandbox images:
+          docker pull python:3.12-alpine
+          docker pull node:18-alpine
+          docker pull eclipse-temurin:17-jdk-alpine
+          docker pull gcc:13.2.0
+
+Step 2. Create and activate a virtual environment:
+          python -m venv venv
+
+          Windows:        venv\Scripts\activate
+          Linux / macOS:  source venv/bin/activate
+
+Step 3. Install the dependencies:
+          pip install -r requirements.txt
+
+Step 4. Create the settings file:
+          Windows:        copy .env.example .env
+          Linux / macOS:  cp .env.example .env
+
+Step 5. Generate a secret key:
+          python -c "import secrets; print(secrets.token_hex(32))"
+        Open the .env file and paste the result as SECRET_KEY=<the key>
+
+Step 6. Start the application:
+          python app.py
+
+Step 7. Open the browser:
+          http://127.0.0.1:5000
+
+Optional - run the tests:
+          python -m pytest tests/ -v
+
+
+============================================================
+ OPTION 2 - RUN WITH DOCKER
+============================================================
+
+Step 1. Start Docker Desktop.
+
+Step 2. Build the image:
+          docker build -t ai-code-reviewer .
+
+Step 3. Run the container (one line):
+          docker run -p 5000:5000 -e SECRET_KEY=replace-with-a-long-random-string -e EXECUTION_BACKEND=disabled -e DEFAULT_AI_PROVIDER=offline ai-code-reviewer
+
+Step 4. Open the browser:
+          http://localhost:5000
+        Health check:
+          http://localhost:5000/healthz
+
+Why these settings are needed:
+  SECRET_KEY               The image runs in production mode. The app will
+                           NOT start without a SECRET_KEY of at least 16
+                           characters.
+  EXECUTION_BACKEND=disabled   The code sandbox needs a Docker daemon, which
+                           is not available inside a container. Review,
+                           hints and visualisations still work.
+  DEFAULT_AI_PROVIDER=offline  Uses the built-in engine, so no API key is
+                           needed.
+
+To use Gemini instead of the offline engine, add:
+  -e GEMINI_API_KEY=<your key> -e DEFAULT_AI_PROVIDER=gemini
+
+Useful Docker commands:
+  docker images                  List images
+  docker ps -a                   List all containers
+  docker logs <container>        Show container output (check errors here)
+  docker stop <container>        Stop a container
+  docker rm -f <container>       Remove a container
+
+
+============================================================
+ OPTION 3 - JENKINS + KUBERNETES (DEVSECOPS PIPELINE)
+============================================================
+
+Step 1. Enable Kubernetes in Docker Desktop:
+          Docker Desktop > Settings > Kubernetes > Enable Kubernetes
+        Verify:
+          kubectl get nodes
+
+Step 2. Start Jenkins from an ELEVATED Command Prompt (Run as administrator).
+        Starting it from the command prompt lets Jenkins use your user
+        PATH, Docker Desktop and kubeconfig. (Running Jenkins as a Windows
+        service uses the Local System account and cannot find docker,
+        kubectl or trivy.)
+
+          set PATH=%PATH%;C:\Program Files\Docker\Docker\resources\bin
+          java -jar "C:\Program Files\Jenkins\jenkins.war" --httpPort=8080
+
+        Open: http://localhost:8080
+
+Step 3. Add the Jenkins credentials:
+          Manage Jenkins > Credentials > System > Global credentials >
+          Add Credentials > Kind: Secret text
+
+        Create these three credentials with EXACTLY these IDs:
+          ID: GEMINI_API_KEY     Secret: your Gemini API key
+          ID: OPENAI_API_KEY     Secret: your OpenAI API key
+          ID: SECRET_KEY         Secret: any random text, 16 or more characters
+
+Step 4. Create the pipeline job:
+          New Item > enter a name > Pipeline > OK
+          Under "Pipeline" set:
+            Definition : Pipeline script from SCM
+            SCM        : Git
+            Repository : https://github.com/HarshiniChebrolu/CodeComprehension.git
+            Branch     : */main
+            Script Path: Jenkinsfile
+          Click Save.
+
+Step 5. Click "Build Now". The pipeline runs five stages:
+          1. Checkout Code
+          2. Build Docker Image          (docker build -t ai-code-reviewer .)
+          3. Security Scan (Trivy)       (HIGH and CRITICAL vulnerabilities)
+          4. Run Container Smoke Test    (start a temporary container, stop it)
+          5. Deploy to Kubernetes        (create Secret, apply YAML, restart)
+        Check progress in "Console Output".
+
+Step 6. Verify the deployment:
+          kubectl get pods
+          kubectl get svc
+        Expected: 2 pods with STATUS "Running".
+
+Step 7. Open the application. On Windows Docker Desktop the NodePort is not
+        reachable from localhost, so create a tunnel and KEEP THIS TERMINAL
+        OPEN:
+          kubectl port-forward svc/code-comprehension-service 30005:5000
+        Then open:
+          http://localhost:30005
+
+Optional - to use Gemini or OpenAI in the cluster, add this under "env:" in
+k8s/deployment.yaml (the API keys alone do not switch the AI engine), then
+run the pipeline again:
+          - name: DEFAULT_AI_PROVIDER
+            value: "gemini"
+
+Useful Kubernetes commands:
+  kubectl get pods                         List pods
+  kubectl get deployments                  List deployments
+  kubectl get svc                          List services
+  kubectl describe pod <pod>               Details and events (debugging)
+  kubectl logs <pod>                       Application logs
+  kubectl rollout restart deployment code-comprehension-deployment
+                                           Restart the pods
+  kubectl delete pod <pod>                 Delete a pod (it is recreated)
+
+To remove the deployment:
+  kubectl delete -f k8s/deployment.yaml
+  kubectl delete -f k8s/service.yaml
+  kubectl delete secret api-secrets
+
+
+============================================================
+ TROUBLESHOOTING
+============================================================
+
+Problem : Docker container stops immediately.
+Cause   : SECRET_KEY missing or shorter than 16 characters (production mode).
+Fix     : Run with -e SECRET_KEY=<16 or more characters>.
+          Check the reason with: docker logs <container>
+
+Problem : Pods show CrashLoopBackOff or CreateContainerConfigError.
+Cause   : SECRET_KEY missing or too short, or the Secret keys do not match
+          the names in k8s/deployment.yaml.
+Fix     : Store a SECRET_KEY of 16+ characters in Jenkins credentials and run
+          the pipeline again. Inspect with: kubectl describe pod <pod>
+
+Problem : ERR_CONNECTION_REFUSED on http://localhost:30005
+Cause   : On Windows Docker Desktop the NodePort is not reachable on localhost.
+Fix     : kubectl port-forward svc/code-comprehension-service 30005:5000
+
+Problem : Jenkins says docker, kubectl or trivy "is not recognized".
+Cause   : Jenkins runs as a Windows service and cannot see your user PATH.
+Fix     : Start Jenkins from an elevated Command Prompt (Option 3, Step 2).
+
+Problem : Sandbox shows "UNAVAILABLE".
+Cause   : No Docker daemon is available inside a container or Kubernetes pod.
+Fix     : Run locally with Docker Desktop (Option 1), or set
+          EXECUTION_BACKEND=disabled.
+
+Problem : Gemini or OpenAI keys are set but the offline engine is used.
+Cause   : DEFAULT_AI_PROVIDER defaults to "offline".
+Fix     : Set DEFAULT_AI_PROVIDER=gemini (or openai).
+
+
+============================================================
+ IMPORTANT NOTES
+============================================================
+- Never commit the .env file or any API key to GitHub.
+- Port 5000 is the application port, 8080 is Jenkins and 30005 is the
+  Kubernetes NodePort.
+- Each Kubernetes pod keeps its own SQLite database file, so review history
+  is not shared between pods and is lost when a pod is replaced.
+- Project report: docs/CodeComprehension_DevOps_CaseStudy.pdf
+============================================================
